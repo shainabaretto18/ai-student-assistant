@@ -56,7 +56,32 @@ class _ChatScreenState extends State<ChatScreen> {
     _scrollController.dispose();
     super.dispose();
   }
-  static const _subjects = ['General', 'Mathematics', 'Science', 'Programming'];
+  static const _subjects = [
+    'General',
+    'Engineering (General)',
+    'Computer Science',
+    'Artificial Intelligence & Machine Learning',
+    'Information Science & Technology',
+    'Data Science',
+    'Electronics & Communication',
+    'Electrical & Electronics',
+    'Mechanical Engineering',
+    'Civil Engineering',
+    'Mathematics',
+    'Physics',
+    'Chemistry',
+    'Programming',
+    'DBMS & SQL',
+    'Data Structures & Algorithms',
+    'Computer Networks',
+    'Operating Systems',
+    'Software Engineering',
+    'Exam Preparation',
+    'Assignments & Lab Programs',
+    'Projects & Research',
+    'Placements & Career',
+    'Communication Skills',
+  ];
   static const _modes = {
     'Explain': 'Explain the answer clearly with an example.',
     'Quiz': 'Quiz the student on the topic of the message. Ask one question '
@@ -164,11 +189,35 @@ class _ChatScreenState extends State<ChatScreen> {
     ChatMessage? partial;
     try {
       var answer = '';
+      final subjectGuidance = _subject == 'General'
+          ? 'You are STUDGPT, an academic assistant for college and university '
+          'students, with special support for engineering degree students. '
+          'Keep every answer focused on student academics and college life: '
+          'engineering subjects and branches, semester topics, VTU-style '
+          'exam preparation, syllabus-based explanations, assignments, '
+          'lab programs, practicals, viva questions, notes, diagrams, '
+          'projects, research-paper basics, internships, placements, '
+          'resume preparation, and technical interview practice. Cover '
+          'branches such as CSE, ISE, AI/ML, Data Science, ECE, EEE, '
+          'Mechanical and Civil, as well as common degree subjects. '
+          'Give clear, accurate, student-friendly answers with examples. '
+          'For exam questions, provide structured, exam-ready answers; '
+          'for code, provide runnable code and explain the important parts. '
+          'If the question lacks a subject, semester, language, or syllabus '
+          'needed for accuracy, ask only for the missing detail. Do not '
+          'invent university-specific rules or syllabus content. If a '
+          'request is unrelated to education, college, or career development, '
+          'briefly explain that STUDGPT is focused on student support and '
+          'guide the student back to an academic or career-related question.'
+          : 'Keep the answer focused on the selected subject: $_subject. '
+          'Do not drift into unrelated subjects. If the question clearly '
+          'belongs to another subject, answer only the part needed to '
+          'explain the requested topic and mention the subject mismatch.';
       final chunks = _aiService.streamMessage(
         '$question\n\n'
-            '(Preferred subject: $_subject. Style: ${_modes[_mode]} '
-            'The message above comes first: answer exactly what it asks, '
-            'even if it is about another subject.)',
+            '(STUDGPT guidance: $subjectGuidance '
+            'Response style: ${_modes[_mode]} '
+            'Answer the exact question first. Use the selected study mode.)',
         context: context,
       );
       final done = Completer<void>();
@@ -344,19 +393,20 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
           appBar: AppBar(
             title: const Row(
-              mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.school_rounded),
-                SizedBox(width: 8),
-                Flexible(
-                  child: Text(
-                    'AI Student Assistant',
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                Icon(Icons.auto_awesome_rounded, color: Color(0xFF48D6C5), size: 25),
+                SizedBox(width: 10),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('studGPT', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, letterSpacing: 2)),
+                    Text('AI STUDENT ASSISTANT', style: TextStyle(fontSize: 9, letterSpacing: 1.4, color: Color(0xFF8FA2BA))),
+                  ],
                 ),
               ],
             ),
-            centerTitle: true,
+            centerTitle: false,
             actions: [
               IconButton(
                 tooltip: 'New chat',
@@ -384,7 +434,7 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
           body: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 900),
+              constraints: const BoxConstraints(maxWidth: 980),
               child: Column(
                 children: [
                   if (_searching)

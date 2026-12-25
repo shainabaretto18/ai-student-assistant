@@ -1,5 +1,4 @@
 import 'package:material_ui/material_ui.dart';
-
 import '../models/chat_message.dart';
 
 class MessageBubble extends StatelessWidget {
@@ -8,41 +7,27 @@ class MessageBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final alignment = message.isUser
-        ? Alignment.centerRight
-        : Alignment.centerLeft;
-
+    final isUser = message.isUser;
     final colors = Theme.of(context).colorScheme;
-    final color = message.isUser
-        ? colors.primaryContainer
-        : colors.surfaceContainerHighest;
-
     return Align(
-      alignment: alignment,
+      alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
       child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth: MediaQuery.of(context).size.width > 700 ? 620 : 300,
-        ),
+        constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width > 760 ? 650 : 320),
         child: Container(
-          margin: const EdgeInsets.symmetric(vertical: 5),
-          padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 14),
+          margin: const EdgeInsets.symmetric(vertical: 7),
+          padding: const EdgeInsets.fromLTRB(16, 13, 16, 14),
           decoration: BoxDecoration(
-            color: color,
+            color: isUser ? const Color(0xFF1C746F) : const Color(0xFF17263B),
+            border: Border.all(color: isUser ? const Color(0xFF329D92) : const Color(0xFF293D56)),
             borderRadius: BorderRadius.only(
-              topLeft: const Radius.circular(18),
-              topRight: const Radius.circular(18),
-              bottomLeft: Radius.circular(message.isUser ? 18 : 4),
-              bottomRight: Radius.circular(message.isUser ? 4 : 18),
+              topLeft: const Radius.circular(19), topRight: const Radius.circular(19),
+              bottomLeft: Radius.circular(isUser ? 19 : 5),
+              bottomRight: Radius.circular(isUser ? 5 : 19),
             ),
           ),
-          child: Text(
-            message.text,
-            style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-              color: message.isUser
-                  ? colors.onPrimaryContainer
-                  : colors.onSurfaceVariant,
-            ),
-          ),
+          child: Text(message.text, style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+            height: 1.5, color: isUser ? Colors.white : colors.onSurface,
+          )),
         ),
       ),
     );

@@ -3,7 +3,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../services/login_service.dart';
 
-/// Sign-in and sign-up form.
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key});
 
@@ -17,6 +16,7 @@ class _AuthScreenState extends State<AuthScreen> {
   final _loginService = LoginService();
   bool _isSignUp = false;
   bool _isLoading = false;
+  bool _hidePassword = true;
   String? _error;
 
   Future<void> _submit() async {
@@ -25,10 +25,7 @@ class _AuthScreenState extends State<AuthScreen> {
       setState(() => _error = 'Enter your email and password.');
       return;
     }
-    setState(() {
-      _isLoading = true;
-      _error = null;
-    });
+    setState(() { _isLoading = true; _error = null; });
     try {
       await (_isSignUp
           ? _loginService.signUp(email, _password.text)
@@ -49,58 +46,88 @@ class _AuthScreenState extends State<AuthScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Scaffold(
-      body: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Icon(Icons.school_rounded, size: 52),
-                const SizedBox(height: 12),
-                Text(
-                  'AI Student Assistant',
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.headlineSmall,
-                ),
-                const SizedBox(height: 24),
-                TextField(
-                  controller: _email,
-                  keyboardType: TextInputType.emailAddress,
-                  decoration: const InputDecoration(labelText: 'Email'),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _password,
-                  obscureText: true,
-                  decoration: const InputDecoration(labelText: 'Password'),
-                ),
-                if (_error != null) ...[
-                  const SizedBox(height: 12),
-                  Text(
-                    _error!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF102A3C), Color(0xFF0B1220), Color(0xFF171A35)],
+          ),
+        ),
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: Card(
+                color: const Color(0xE817263B),
+                child: Padding(
+                  padding: const EdgeInsets.all(30),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 68, height: 68,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF48D6C5).withValues(alpha: .14),
+                            borderRadius: BorderRadius.circular(22),
+                          ),
+                          child: const Icon(Icons.auto_awesome_rounded, size: 34, color: Color(0xFF48D6C5)),
+                        ),
+                      ),
+                      const SizedBox(height: 22),
+                      const Text('studGPT', textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 30, fontWeight: FontWeight.w800, letterSpacing: 4)),
+                      const SizedBox(height: 7),
+                      Text(_isSignUp ? 'Create your student account' : 'Your personal study companion',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: colors.onSurfaceVariant, fontSize: 14)),
+                      const SizedBox(height: 30),
+                      TextField(
+                        controller: _email,
+                        keyboardType: TextInputType.emailAddress,
+                        decoration: const InputDecoration(labelText: 'Email address', prefixIcon: Icon(Icons.mail_outline_rounded)),
+                      ),
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: _password,
+                        obscureText: _hidePassword,
+                        decoration: InputDecoration(
+                          labelText: 'Password',
+                          prefixIcon: const Icon(Icons.lock_outline_rounded),
+                          suffixIcon: IconButton(
+                            onPressed: () => setState(() => _hidePassword = !_hidePassword),
+                            icon: Icon(_hidePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                          ),
+                        ),
+                        onSubmitted: (_) => _submit(),
+                      ),
+                      if (_error != null) ...[
+                        const SizedBox(height: 14),
+                        Text(_error!, style: TextStyle(color: colors.error)),
+                      ],
+                      const SizedBox(height: 22),
+                      SizedBox(
+                        height: 50,
+                        child: FilledButton(
+                          onPressed: _isLoading ? null : _submit,
+                          child: _isLoading
+                              ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                              : Text(_isSignUp ? 'Create account' : 'Sign in', style: const TextStyle(fontWeight: FontWeight.w700)),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      TextButton(
+                        onPressed: () => setState(() { _isSignUp = !_isSignUp; _error = null; }),
+                        child: Text(_isSignUp ? 'Already registered? Sign in' : 'New here? Create an account'),
+                      ),
+                    ],
                   ),
-                ],
-                const SizedBox(height: 18),
-                FilledButton(
-                  onPressed: _isLoading ? null : _submit,
-                  child: Text(_isSignUp ? 'Sign up' : 'Sign in'),
                 ),
-                TextButton(
-                  onPressed: () => setState(() => _isSignUp = !_isSignUp),
-                  child: Text(
-                    _isSignUp
-                        ? 'Have an account? Sign in'
-                        : 'New student? Sign up',
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),
