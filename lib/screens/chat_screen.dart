@@ -1,8 +1,14 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/chat_message.dart';
 import '../services/ai_service.dart';
-import '../widgets/message_bubble.dart';
+import '../services/chat_history_service.dart';
+import '../widgets/chat_composer.dart';
+import '../widgets/history_drawer.dart';
+import '../widgets/message_tile.dart';
+import '../widgets/study_options.dart';
+import '../widgets/suggestions_view.dart';
 
 /// Displays the current conversation and the message composer.
 class ChatScreen extends StatefulWidget {
@@ -19,28 +25,117 @@ class ChatScreen extends StatefulWidget {
 
 // Keeps messages and request state in memory until the screen is closed.
 class _ChatScreenState extends State<ChatScreen> {
+  final List<ChatMessage> _messages = [];
   final _controller = TextEditingController();
   final _scrollController = ScrollController();
   final _aiService = AiService();
-  final List<ChatMessage> _messages = [];
   bool _isLoading = false;
 
-  // Releases the input and scroll controllers when the screen is removed.
+  ThemeData get _theme => _light
+      ? ThemeData(
+    useMaterial3: true,
+    colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF8C7BFF)),
+  )
+      : Theme.of(context);
+
+  ChatMessage _newMessage(String text, {required bool isUser}) {
+    final message = ChatMessage(text: text, isUser: isUser);
+    _times[message] = DateTime.now();
+    return message;
+  }
+
   @override
   void dispose() {
     _controller.dispose();
     _scrollController.dispose();
     super.dispose();
   }
+  static const _subjects = ['General', 'Mathematics', 'Science', 'Programming'];
+  static const _modes = {
+    'Explain': 'Explain the answer clearly with an example.',
+    'Quiz': 'Quiz the student on the topic of the message. Ask one question '
+        'at a time unless a number of questions is requested.',
+    'Summarize': 'Answer the message briefly, in a few points.',
+  };
 
-  // Sends the question with recent context and displays the reply or an error.
+  String _subject = 'General';
+  String _mode = 'Explain';
+  String? _error;
+  bool _searching = false;
+  String _query = '';
+
+  bool _light = false;
+  double _textScale = 1;
+  final Map<ChatMessage, DateTime> _times = {};
+
+  // Chat history, stored in Firestore under the signed-in email.
+  String? _chatId;
+  final _historyService = ChatHistoryService();
+  final Set<ChatMessage> _favorites = {};
+  Future<void> _saveChat() async {
+    if (_messages.isEmpty) return;
+    final id = _chatId ??= _historyService.newId();
+    try {
+      await _historyService.save(id, [
+        for (final m in _messages)
+          {
+            'text': m.text,
+            'isUser': m.isUser,
+            'fav': _favorites.contains(m),
+            'time': _times[m]?.millisecondsSinceEpoch,
+          },
+      ]);
+    } catch (_) {
+      _showSnackBar('Could not save history. Check Firestore rules.');
+    }
+  }
+
+  // Returns to the main page with an empty chat.
+  void _newChat() {
+    _closeSearch();
+    setState(() {
+      _chatId = null;
+      _messages.clear();
+      _error = null;
+    });
+  }
+
+  void _openChat(String id, Map<String, dynamic> data) {
+    _newChat();
+    setState(() {
+      _chatId = id;
+      for (final item in data['messages'] as List<dynamic>) {
+        final message = ChatMessage(
+          text: item['text'] as String,
+          isUser: item['isUser'] as bool,
+        );
+        final time = item['time'] as int?;
+        if (time != null) {
+          _times[message] = DateTime.fromMillisecondsSinceEpoch(time);
+        }
+        if (item['fav'] == true) _favorites.add(message);
+        _messages.add(message);
+      }
+    });
+    _scrollToBottom();
+  }
+
+  // Adds the typed question and requests an answer.
   Future<void> _sendMessage() async {
     final text = _controller.text.trim();
     if (text.isEmpty || _isLoading) return;
+    _controller.clear();
+    _closeSearch();
+    _messages.add(_newMessage(text, isUser: true));
+    await _requestReply();
+  }
 
-    final recent = _messages.skip(
-      _messages.length > 6 ? _messages.length - 6 : 0,
-    );
+  // Answers the last question. Retry reuses it, so no duplicate is added.
+  Future<void> _requestReply() async {
+    final question = _messages.last.text;
+    final earlier = _messages.sublist(0, _messages.length - 1);
+    final recent = earlier.skip(earlier.length > 6 ? earlier.length - 6 : 0);
+    // Tasks 9 and 10: the subject and mode go with every request.
     final context = [
       for (final message in recent)
         {
@@ -49,38 +144,135 @@ class _ChatScreenState extends State<ChatScreen> {
         },
     ];
 
-    _controller.clear();
-    final userMessage = ChatMessage(
-      text: text,
-      isUser: true,
-    );
-
     setState(() {
       _isLoading = true;
-      _messages.add(userMessage);
+      _error = null;
     });
     _scrollToBottom();
 
+    ChatMessage? partial;
+    var finished = false;
     try {
-      final reply = await _aiService.sendMessage(text, context: context);
-      final assistantMessage = ChatMessage(
-        text: reply,
-        isUser: false,
+      var answer = '';
+      final chunks = _aiService.streamMessage(
+        '$question\n\n'
+            '(Preferred subject: $_subject. Style: ${_modes[_mode]} '
+            'The message above comes first: answer exactly what it asks, '
+            'even if it is about another subject.)',
+        context: context,
       );
-
-      if (mounted) setState(() => _messages.add(assistantMessage));
+      await for (final chunk in chunks) {
+        if (!mounted) return;
+        answer += chunk;
+        setState(() {
+          if (partial != null) _messages.remove(partial);
+          partial = _newMessage(answer.replaceAll('**', ''), isUser: false);
+          _messages.add(partial!);
+        });
+        _scrollToBottom();
+      }
+      if (answer.isEmpty) throw const AiException('Empty response');
+      finished = true;
+      if (mounted) _saveChat();
     } on AiException catch (error) {
-      await _showError(error.message);
+      if (mounted) setState(() => _error = error.message);
     } catch (_) {
-      await _showError('Could not reach the AI. Check your connection.');
+      if (mounted) {
+        setState(
+              () => _error = 'Could not reach the AI. Check your connection.',
+        );
+      }
     } finally {
+      if (!finished && partial != null) _messages.remove(partial);
       if (mounted) setState(() => _isLoading = false);
       _scrollToBottom();
     }
   }
 
-  // Shows a request error when the screen is still visible.
-  Future<void> _showError(String message) async {
+  // Task 8: changes a sent question and asks again from that point.
+  Future<void> _edit(int index) async {
+    var draft = _messages[index].text;
+    final updated = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => Theme(
+          data: _theme,
+          child: AlertDialog(
+            title: const Text('Edit question'),
+            content: TextFormField(
+              initialValue: draft,
+              autofocus: true,
+              minLines: 1,
+              maxLines: 5,
+              onChanged: (value) => draft = value,
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, draft.trim()),
+                child: const Text('Send'),
+              ),
+            ],
+          )),
+    );
+    if (updated == null || updated.isEmpty || !mounted || _isLoading) return;
+    _closeSearch();
+    _messages[index] = _newMessage(updated, isUser: true);
+    _messages.removeRange(index + 1, _messages.length);
+    await _requestReply();
+  }
+
+  // Task 12: hides the search field and restores the full conversation.
+  void _closeSearch() {
+    setState(() {
+      _searching = false;
+      _query = '';
+    });
+  }
+
+  // Task 3: asks for confirmation before removing all messages.
+  Future<void> _clearChat() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => Theme(
+          data: _theme,
+          child: AlertDialog(
+            title: const Text('Clear conversation?'),
+            content: const Text('All messages will be removed.'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('Clear'),
+              ),
+            ],
+          )),
+    );
+    if (confirmed == true && mounted) {
+      _closeSearch();
+      setState(() {
+        _messages.clear();
+        _error = null;
+      });
+      final id = _chatId;
+      _chatId = null;
+      if (id != null) _historyService.delete(id).ignore();
+    }
+  }
+
+  // Task 4: copies an AI response and confirms it.
+  Future<void> _copy(String text) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    _showSnackBar('Response copied');
+  }
+
+  // Shows a short notice when the screen is still visible.
+  void _showSnackBar(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(message)),
@@ -103,134 +295,176 @@ class _ChatScreenState extends State<ChatScreen> {
   // Builds the chat screen with its message list and composer.
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.school_rounded),
-            SizedBox(width: 8),
-            Text('AI Student Assistant'),
-          ],
-        ),
-        centerTitle: true,
-        actions: [
-          IconButton(
-            tooltip: 'Sign out',
-            onPressed: widget.onSignOut,
-            icon: const Icon(Icons.logout),
+    return Theme(
+        data: _theme,
+        child: Scaffold(
+          drawer: HistoryDrawer(
+            history: _historyService,
+            currentId: _chatId,
+            onNewChat: _isLoading ? null : _newChat,
+            onOpen: _isLoading ? null : (doc) => _openChat(doc.id, doc.data()),
+            onCopy: _copy,
           ),
-        ],
-      ),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 900),
-          child: Column(
-            children: [
-              Expanded(child: _buildMessages()),
-              _buildComposer(),
+          appBar: AppBar(
+            title: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.school_rounded),
+                SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    'AI Student Assistant',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+            centerTitle: true,
+            actions: [
+              IconButton(
+                tooltip: 'New chat',
+                onPressed: _isLoading ? null : _newChat,
+                icon: const Icon(Icons.add_comment_outlined),
+              ),
+              IconButton(
+                tooltip: _searching ? 'Close search' : 'Search',
+                onPressed: _searching
+                    ? _closeSearch
+                    : () => setState(() => _searching = true),
+                icon: Icon(_searching ? Icons.close : Icons.search),
+              ),
+              IconButton(
+                tooltip: 'Clear conversation',
+                onPressed: _messages.isEmpty || _isLoading ? null : _clearChat,
+                icon: const Icon(Icons.delete_outline),
+              ),
+              IconButton(
+                tooltip: 'Sign out',
+                onPressed: widget.onSignOut,
+                icon: const Icon(Icons.logout),
+              ),
             ],
           ),
-        ),
-      ),
-    );
+          body: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 900),
+              child: Column(
+                children: [
+                  if (_searching)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                      child: TextField(
+                        autofocus: true,
+                        onChanged: (value) => setState(() => _query = value),
+                        decoration: const InputDecoration(
+                          hintText: 'Search this conversation...',
+                          prefixIcon: Icon(Icons.search),
+                        ),
+                      ),
+                    ),
+                  Expanded(child: _buildMessages()),
+                  StudyOptions(
+                    subject: _subject,
+                    subjects: _subjects,
+                    mode: _mode,
+                    modes: _modes.keys.toList(),
+                    isLight: _light,
+                    textScale: _textScale,
+                    onSubject: (value) => setState(() => _subject = value),
+                    onMode: (value) => setState(() => _mode = value),
+                    onToggleTheme: () => setState(() => _light = !_light),
+                    onTextScale: (value) => setState(() => _textScale = value),
+                  ),
+                  ChatComposer(
+                    controller: _controller,
+                    isLoading: _isLoading,
+                    onSend: _sendMessage,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ));
   }
 
-  // Displays messages, an empty state, or an extra loading indicator.
+  // Displays messages, search results, the loading row or an error.
   Widget _buildMessages() {
-    if (_messages.isEmpty) return _emptyState();
+    if (_messages.isEmpty) {
+      return SuggestionsView(
+        onSelected: (question) => _controller.text = question,
+      );
+    }
+    final query = _query.trim().toLowerCase();
+    final visible = [
+      for (var i = 0; i < _messages.length; i++)
+        if (_messages[i].text.toLowerCase().contains(query)) i,
+    ];
+    if (visible.isEmpty) return const Center(child: Text('No matches'));
+    final showStatus = query.isEmpty && (_isLoading ? _messages.last.isUser : _error != null);
+
     return ListView.builder(
       controller: _scrollController,
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-      itemCount: _messages.length + (_isLoading ? 1 : 0),
-      itemBuilder: (context, index) {
-        if (index == _messages.length) {
-          return const Align(
-            alignment: Alignment.centerLeft,
-            child: Padding(
-              padding: EdgeInsets.all(12),
-              child: SizedBox(
-                width: 24,
-                height: 24,
-                child: CircularProgressIndicator(strokeWidth: 3),
-              ),
-            ),
-          );
-        }
-        return MessageBubble(message: _messages[index]);
+      itemCount: visible.length + (showStatus ? 1 : 0),
+      itemBuilder: (context, position) {
+        if (position == visible.length) return _buildStatus();
+        final index = visible[position];
+        final message = _messages[index];
+        return MessageTile(
+          message: message,
+          time: _times[message],
+          textScale: _textScale,
+          isFavorite: _favorites.contains(message),
+          onEdit: _isLoading ? null : () => _edit(index),
+          onCopy: () => _copy(message.text),
+          onFavorite: _isLoading ? null : () => _toggleFavorite(message),
+        );
       },
     );
   }
 
-  // Suggests what the student can ask before any messages are sent.
-  Widget _emptyState() {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.chat_bubble_outline_rounded,
-              size: 64,
-              color: Theme.of(context).colorScheme.primary,
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'How can I help you learn today?',
-              style: Theme.of(context).textTheme.titleLarge,
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Ask me to explain a concept, solve a problem, or make a study plan.',
-              textAlign: TextAlign.center,
-            ),
-          ],
-        ),
-      ),
-    );
+  // Task 11: adds or removes a favorite answer.
+  void _toggleFavorite(ChatMessage message) {
+    setState(() {
+      if (!_favorites.remove(message)) _favorites.add(message);
+    });
+    _saveChat();
   }
 
-  // Builds the text input and send button.
-  Widget _buildComposer() {
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+  // Tasks 7 and 8: thinking indicator, or the error with a retry button.
+  Widget _buildStatus() {
+    if (_isLoading) {
+      return const Padding(
+        padding: EdgeInsets.all(12),
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            Expanded(
-              child: TextField(
-                controller: _controller,
-                minLines: 1,
-                maxLines: 5,
-                textInputAction: TextInputAction.send,
-                onSubmitted: (_) => _sendMessage(),
-                decoration: const InputDecoration(
-                  hintText: 'Ask a study question...',
-                  prefixIcon: Icon(Icons.edit_outlined),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
             SizedBox(
-              height: 52,
-              width: 52,
-              child: FilledButton(
-                onPressed: _isLoading ? null : _sendMessage,
-                style: FilledButton.styleFrom(
-                  padding: EdgeInsets.zero,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                ),
-                child: const Icon(Icons.send_rounded),
-              ),
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 3),
             ),
+            SizedBox(width: 12),
+            Text('Assistant is thinking...'),
           ],
         ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.all(12),
+      child: Wrap(
+        spacing: 12,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            _error ?? '',
+            style: TextStyle(color: _theme.colorScheme.error),
+          ),
+          OutlinedButton.icon(
+            onPressed: _requestReply,
+            icon: const Icon(Icons.refresh),
+            label: const Text('Retry'),
+          ),
+        ],
       ),
     );
   }

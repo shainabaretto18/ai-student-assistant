@@ -1,14 +1,15 @@
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 
-Future<FirebaseApp>initializeFirebase()=>Firebase.initializeApp(
-  options: kIsWeb ? const FirebaseOptions(
-      apiKey: 'sk-or...',
-      appId: '1:740020115756:web:08258746aca5c6dfcbf489',
-      messagingSenderId: '740020115756',
-      projectId: 'ai-student-assistant-c377e',
-      authDomain: 'ai-student-assistant-c377e.firebaseapp.com',
-      storageBucket: 'ai-student-assistant-c377e.firebasestorage.app',
+Future<FirebaseApp> initializeFirebase() => Firebase.initializeApp(
+  options: kIsWeb
+      ? const FirebaseOptions(
+    apiKey: 'AIzaSyDzxQ5TJQ-MDsh-eaBWfGd_7zOInlWyyzs',
+    appId: '1:1003568030465:web:0a962f1c6e29e8649cf100',
+    messagingSenderId: '1003568030465',
+    projectId: 'ai-student-assistant-bcd34',
+    authDomain: 'ai-student-assistant-bcd34.firebaseapp.com',
+    storageBucket: 'ai-student-assistant-bcd34.firebasestorage.app',
   )
-  :null,
+      : null,
 );

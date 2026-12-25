@@ -1,20 +1,16 @@
+import 'package:firebase_auth/firebase_auth.dart';
 
-
-import 'package:cloud_firestore/cloud_firestore.dart';
-
+/// Signs students up, in and out with Firebase Authentication.
 class LoginService {
-  LoginService({FirebaseFirestore ? firestore})
-  :_firestore=firestore ?? FirebaseFirestore.instance;
+  final _auth = FirebaseAuth.instance;
 
-  final FirebaseFirestore _firestore;
-  Future<bool> signIn(String email, String password) async{
-    final validUser = await _firestore
-        .collection('students')
-        .where('email',isEqualTo: email)
-        .where('password', isEqualTo: password)
-        .limit(1)
-        .get(const GetOptions(source:  Source.server));
-    return validUser.docs.isNotEmpty;
+  Stream<User?> get changes => _auth.authStateChanges();
 
-  }
+  Future<void> signIn(String email, String password) =>
+      _auth.signInWithEmailAndPassword(email: email, password: password);
+
+  Future<void> signUp(String email, String password) =>
+      _auth.createUserWithEmailAndPassword(email: email, password: password);
+
+  Future<void> signOut() => _auth.signOut();
 }

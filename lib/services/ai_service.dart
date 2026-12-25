@@ -3,58 +3,71 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 class AiService {
-  AiService({
-    http.Client ? client
-}): _client=client ?? http.Client();
+  AiService({http.Client? client}) : _client = client ?? http.Client();
+
   final http.Client _client;
 
-  static const String _url= 'https://openrouter.ai/api/v1/chat/completions';
+  static const String _url = 'https://openrouter.ai/api/v1/chat/completions';
 
-  Future<String> sendMessage(
+  /// Returns the answer piece by piece as the model writes it.
+  Stream<String> streamMessage(
       String message, {
         List<Map<String, String>>? context,
-      }) async {
-    const apikey= String.fromEnvironment('API_KEY');
-    final messages= <Map<String,String>>[
+      }) async* {
+    const apiKey = String.fromEnvironment('API_KEY');
+    final messages = <Map<String, String>>[
       const {
-      'role':'system',
-        'content':'You are a helpful, encouraging Ai student assistant. explain concepts clearly with example',
-
+        'role': 'system',
+        'content': 'You are an accurate, helpful AI Student Assistant. Answer '
+            'every part of the question directly and correctly. Use short '
+            'headings or numbered points when useful. If something is unclear, '
+            'ask. Reply in plain text without markdown symbols like ** or #.',
       },
       ...?context,
-      {'role':'user','content':message}
+      {'role': 'user', 'content': message},
     ];
-    final response=await _client.post(
-      Uri.parse(_url),
-      headers:{
-        'Authorization':'Bearer $apikey',
-        'Content-Type':'application/json',
-        'HTTP-Referer':'http://localhost',
-        'X-Title':'AI Student Assistant'
-      },
-      body:jsonEncode({
-        'model':'openrouter/free',
-        'messages':messages,
-        'temperature':0.7
-          }),
 
-    );
-    if(response.statusCode!=200){
-      print('STATUS: ${response.statusCode} ${response.body}');
-      throw AiException("AI request failed: ${response.statusCode}");
-    }
-    final jsonResponse= jsonDecode(response.body) as Map<String,dynamic>;
-    final choices=jsonResponse['choices'] as List<dynamic>?;
-    if(choices==null || choices.isEmpty){
-      throw AiException("No Response");
-    }
-    final content=(choices.first["message"] as Map<String,dynamic>)['content'];
-    final text=content?.toString().trim();
+    final request = http.Request('POST', Uri.parse(_url))
+      ..headers.addAll({
+        'Authorization': 'Bearer $apiKey',
+        'Content-Type': 'application/json',
+        'HTTP-Referer': 'http://localhost',
+        'X-Title': 'AI Student Assistant',
+      })
+      ..body = jsonEncode({
+        // Tried in order: the next one is used if a model is unavailable.
+        'models': [
+          'google/gemma-4-31b-it:free',
+          'nvidia/nemotron-3.5-lightning:free',
+          'openrouter/free',
+        ],
+        'messages': messages,
+        'temperature': 0.3,
+        'stream': true,
+      });
+    final response = await _client.send(request);
 
-    if(text==null || text.isEmpty){
-      throw AiException("Empty Response");
+    if (response.statusCode != 200) {
+      print('STATUS: ${response.statusCode}');
+      throw AiException('AI request failed: ${response.statusCode}');
     }
-    return text;
+
+    final lines = response.stream
+        .transform(utf8.decoder)
+        .transform(const LineSplitter());
+    await for (final line in lines) {
+      if (!line.startsWith('data: ')) continue;
+      final data = line.substring(6);
+      if (data == '[DONE]') break;
+      final json = jsonDecode(data) as Map<String, dynamic>;
+      if (json['error'] != null) {
+        throw const AiException('The AI stopped. Please retry.');
+      }
+      final choices = json['choices'] as List<dynamic>?;
+      if (choices == null || choices.isEmpty) continue;
+      final text = choices.first['delta']?['content'] as String?;
+      if (text != null && text.isNotEmpty) yield text;
+    }
   }
 }
 

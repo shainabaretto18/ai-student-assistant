@@ -1,37 +1,28 @@
 import 'package:material_ui/material_ui.dart';
 
+import './firebase_config.dart';
 import 'screens/auth_screen.dart';
 import 'screens/chat_screen.dart';
-import './firebase_config.dart';
+import 'services/login_service.dart';
 
 /// Initializes Firebase before displaying the app.
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-
   await initializeFirebase();
-
   runApp(const StudentAssistantApp());
 }
 
-/// Root widget that switches between the account and chat screens.
-class StudentAssistantApp extends StatefulWidget {
+/// Shows the chat when a Firebase user is signed in.
+class StudentAssistantApp extends StatelessWidget {
   const StudentAssistantApp({super.key});
 
-  @override
-  State<StudentAssistantApp> createState() => _StudentAssistantAppState();
-}
-
-// Holds the local sign-in state; this is not a Firebase session.
-class _StudentAssistantAppState extends State<StudentAssistantApp> {
-  bool _signedIn = false;
-
-  // Builds the themed app and selects the screen for the current state.
   @override
   Widget build(BuildContext context) {
     final darkColors = ColorScheme.fromSeed(
       seedColor: const Color(0xFF8C7BFF),
       brightness: Brightness.dark,
     );
+    final loginService = LoginService();
 
     return MaterialApp(
       title: 'AI Student Assistant',
@@ -49,9 +40,22 @@ class _StudentAssistantAppState extends State<StudentAssistantApp> {
           ),
         ),
       ),
-      home: _signedIn
-          ? ChatScreen(onSignOut: () => setState(() => _signedIn = false))
-          : AuthScreen(onSignIn: () => setState(() => _signedIn = true)),
+      home: StreamBuilder(
+        stream: loginService.changes,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Scaffold(
+              body: Center(child: CircularProgressIndicator()),
+            );
+          }
+          final user = snapshot.data;
+          if (user == null) return const AuthScreen();
+          return ChatScreen(
+            key: ValueKey(user.uid),
+            onSignOut: loginService.signOut,
+          );
+        },
+      ),
     );
   }
 }
