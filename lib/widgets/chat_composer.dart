@@ -7,11 +7,13 @@ class ChatComposer extends StatelessWidget {
     required this.controller,
     required this.isLoading,
     required this.onSend,
+    required this.onStop,
   });
 
   final TextEditingController controller;
   final bool isLoading;
   final VoidCallback onSend;
+  final VoidCallback onStop;
 
   @override
   Widget build(BuildContext context) {
@@ -36,9 +38,9 @@ class ChatComposer extends StatelessWidget {
             ),
             const SizedBox(width: 8),
             IconButton.filled(
-              tooltip: 'Send',
-              onPressed: isLoading ? null : onSend,
-              icon: const Icon(Icons.send_rounded),
+              tooltip: isLoading ? 'Stop' : 'Send',
+              onPressed: isLoading ? onStop : onSend,
+              icon: Icon(isLoading ? Icons.stop_rounded : Icons.send_rounded),
             ),
           ],
         ),

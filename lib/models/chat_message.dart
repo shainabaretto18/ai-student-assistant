@@ -5,5 +5,5 @@ class ChatMessage {
   const ChatMessage({
     required this.text,
     required this.isUser,
-});
+  });
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -30,6 +32,9 @@ class _ChatScreenState extends State<ChatScreen> {
   final _scrollController = ScrollController();
   final _aiService = AiService();
   bool _isLoading = false;
+  StreamSubscription<String>? _reply;
+  Completer<void>? _replyDone;
+  bool _stopped = false;
 
   ThemeData get _theme => _light
       ? ThemeData(
@@ -46,6 +51,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    _reply?.cancel();
     _controller.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -84,9 +90,9 @@ class _ChatScreenState extends State<ChatScreen> {
             'fav': _favorites.contains(m),
             'time': _times[m]?.millisecondsSinceEpoch,
           },
-      ]);
+      ]).timeout(const Duration(seconds: 10));
     } catch (_) {
-      _showSnackBar('Could not save history. Check Firestore rules.');
+      _showSnackBar('Could not save history. Check your connection.');
     }
   }
 
@@ -132,6 +138,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
   // Answers the last question. Retry reuses it, so no duplicate is added.
   Future<void> _requestReply() async {
+    // A retry replaces the unfinished answer from the failed attempt.
+    if (!_messages.last.isUser) _messages.removeLast();
     final question = _messages.last.text;
     final earlier = _messages.sublist(0, _messages.length - 1);
     final recent = earlier.skip(earlier.length > 6 ? earlier.length - 6 : 0);
@@ -146,12 +154,14 @@ class _ChatScreenState extends State<ChatScreen> {
 
     setState(() {
       _isLoading = true;
+      _stopped = false;
       _error = null;
     });
+    // Saved at once, so the question is kept even if no answer arrives.
+    _saveChat();
     _scrollToBottom();
 
     ChatMessage? partial;
-    var finished = false;
     try {
       var answer = '';
       final chunks = _aiService.streamMessage(
@@ -161,19 +171,30 @@ class _ChatScreenState extends State<ChatScreen> {
             'even if it is about another subject.)',
         context: context,
       );
-      await for (final chunk in chunks) {
-        if (!mounted) return;
-        answer += chunk;
-        setState(() {
-          if (partial != null) _messages.remove(partial);
-          partial = _newMessage(answer.replaceAll('**', ''), isUser: false);
-          _messages.add(partial!);
-        });
-        _scrollToBottom();
+      final done = Completer<void>();
+      _replyDone = done;
+      _reply = chunks.listen(
+            (chunk) {
+          if (!mounted) return;
+          answer += chunk;
+          setState(() {
+            if (partial != null) _messages.remove(partial);
+            partial = _newMessage(answer.replaceAll('**', ''), isUser: false);
+            _messages.add(partial!);
+          });
+          _scrollToBottom();
+        },
+        onError: done.completeError,
+        onDone: done.complete,
+        cancelOnError: true,
+      );
+      await done.future;
+      if (!mounted) return;
+      if (_stopped) {
+        setState(() => _error = 'Response stopped.');
+      } else if (answer.isEmpty) {
+        throw const AiException('Empty response');
       }
-      if (answer.isEmpty) throw const AiException('Empty response');
-      finished = true;
-      if (mounted) _saveChat();
     } on AiException catch (error) {
       if (mounted) setState(() => _error = error.message);
     } catch (_) {
@@ -183,10 +204,21 @@ class _ChatScreenState extends State<ChatScreen> {
         );
       }
     } finally {
-      if (!finished && partial != null) _messages.remove(partial);
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() => _isLoading = false);
+        if (partial != null) _saveChat();
+      }
       _scrollToBottom();
     }
+  }
+
+  // Stops the answer and keeps the text already received.
+  void _stopReply() {
+    final done = _replyDone;
+    if (done == null || done.isCompleted) return;
+    _stopped = true;
+    _reply?.cancel();
+    done.complete();
   }
 
   // Task 8: changes a sent question and asks again from that point.
@@ -240,7 +272,7 @@ class _ChatScreenState extends State<ChatScreen> {
           data: _theme,
           child: AlertDialog(
             title: const Text('Clear conversation?'),
-            content: const Text('All messages will be removed.'),
+            content: const Text('This chat will be deleted from your history.'),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(dialogContext, false),
@@ -261,7 +293,12 @@ class _ChatScreenState extends State<ChatScreen> {
       });
       final id = _chatId;
       _chatId = null;
-      if (id != null) _historyService.delete(id).ignore();
+      if (id == null) return;
+      try {
+        await _historyService.delete(id).timeout(const Duration(seconds: 10));
+      } catch (_) {
+        _showSnackBar('Could not delete the saved chat.');
+      }
     }
   }
 
@@ -379,6 +416,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     controller: _controller,
                     isLoading: _isLoading,
                     onSend: _sendMessage,
+                    onStop: _stopReply,
                   ),
                 ],
               ),
@@ -400,7 +438,7 @@ class _ChatScreenState extends State<ChatScreen> {
         if (_messages[i].text.toLowerCase().contains(query)) i,
     ];
     if (visible.isEmpty) return const Center(child: Text('No matches'));
-    final showStatus = query.isEmpty && (_isLoading ? _messages.last.isUser : _error != null);
+    final showStatus = query.isEmpty && (_isLoading || _error != null);
 
     return ListView.builder(
       controller: _scrollController,
@@ -434,17 +472,19 @@ class _ChatScreenState extends State<ChatScreen> {
   // Tasks 7 and 8: thinking indicator, or the error with a retry button.
   Widget _buildStatus() {
     if (_isLoading) {
-      return const Padding(
-        padding: EdgeInsets.all(12),
+      return Padding(
+        padding: const EdgeInsets.all(12),
         child: Row(
           children: [
-            SizedBox(
+            const SizedBox(
               width: 20,
               height: 20,
               child: CircularProgressIndicator(strokeWidth: 3),
             ),
-            SizedBox(width: 12),
-            Text('Assistant is thinking...'),
+            const SizedBox(width: 12),
+            Text(_messages.last.isUser
+                ? 'Assistant is thinking...'
+                : 'Assistant is responding...'),
           ],
         ),
       );
